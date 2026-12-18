@@ -1,0 +1,20 @@
+[project]
+name = "poverty-from-space"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "earthengine-api",
+    "huggingface-hub",
+    "kornia",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "pyproj",
+    "requests",
+    "scikit-learn",
+    "shapely",
+    "tabulate>=0.10.0",
+    "timm",
+    "torch",
+    "torchgeo",
+]
