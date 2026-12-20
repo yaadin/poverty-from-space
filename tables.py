@@ -27,7 +27,9 @@ def rwi():
     for iso, name in COUNTRIES.items():
         url = next(r["url"] for r in resources if r["name"].lower().startswith(name.lower()))
         frame = pd.read_csv(download(url, DATA / "rwi" / f"{iso}.csv"))
-        frames.append(frame.assign(country=iso))
+        frame = frame.assign(country=iso, rwi_raw=frame.rwi)
+        frame["rwi"] = (frame.rwi - frame.rwi.mean()) / frame.rwi.std()
+        frames.append(frame)
     return pd.concat(frames, ignore_index=True)
 
 
@@ -38,13 +40,23 @@ def lits():
     items = (survey[ASSETS] == "Yes").astype(float)
     score = PCA(1).fit_transform((items - items.mean()) / items.std())[:, 0]
     survey["asset_index"] = score * np.sign(np.corrcoef(score, items.mean(axis=1))[0, 1])
-    return survey.groupby(["country", "PSU_number"], as_index=False).agg(
+    survey["weighted"] = survey.asset_index * survey.weight_sample
+    units = survey.groupby(["country", "PSU_number"], as_index=False).agg(
         lat=("latitude", "first"),
         lon=("longitude", "first"),
         urban=("urban", "first"),
-        asset_index=("asset_index", "mean"),
+        weighted=("weighted", "sum"),
+        weight=("weight_sample", "sum"),
         households=("asset_index", "size"),
     )
+    return units.assign(asset_index=units.weighted / units.weight)
+
+
+def asset_pca():
+    survey = pd.read_csv(DATA / "lits" / "lits_iii.csv", low_memory=False, encoding="latin1")
+    items = (survey[survey.country.isin(LITS_COUNTRIES)][ASSETS] == "Yes").astype(float)
+    pca = PCA(3).fit((items - items.mean()) / items.std())
+    return pca.explained_variance_ratio_, pd.DataFrame({"share": items.mean(), "loading": pca.components_[0]})
 
 
 def points():
@@ -60,7 +72,7 @@ def points():
     survey = lits().assign(split="lits")
     survey["id"] = survey.country + "_lits_" + survey.PSU_number.astype(str)
 
-    columns = ["id", "country", "split", "lat", "lon", "rwi", "asset_index", "urban"]
+    columns = ["id", "country", "split", "lat", "lon", "rwi", "rwi_raw", "asset_index", "urban"]
     return pd.concat([cells, survey], ignore_index=True).reindex(columns=columns)
 
 

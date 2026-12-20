@@ -15,6 +15,19 @@ from config import BUFFER_KM, FEATURES, FOCUS, FOLDS, POINTS, RESULTS, SEED
 
 ALPHAS = np.logspace(-1, 6, 8)
 EARTH_KM = 6371
+buffer_km = BUFFER_KM
+
+
+def embeddings(name):
+    source, summer = (name.removesuffix("_summer"), True) if name.endswith("_summer") else (name, False)
+    features = np.load(FEATURES / f"{source}.npz")
+    x, valid = features["x"], features["valid"]
+    if summer:
+        x, valid = x[:, [2]], valid[:, [2]]
+    weights = valid[..., None].astype(np.float32)
+    ids = features["ids"]
+    points = pd.read_csv(POINTS).set_index("id").loc[ids].reset_index()
+    return points, (x * weights).sum(1) / np.maximum(weights.sum(1), 1)
 
 
 def folds(coords, k=FOLDS):
@@ -26,7 +39,7 @@ def folds(coords, k=FOLDS):
         test = np.where(blocks == block)[0]
         rest = np.where(blocks != block)[0]
         near = BallTree(radians[test], metric="haversine").query_radius(
-            radians[rest], BUFFER_KM / EARTH_KM, count_only=True
+            radians[rest], buffer_km / EARTH_KM, count_only=True
         )
         yield rest[near == 0], test
 
@@ -58,6 +71,10 @@ def scores(y, predictions):
     }
 
 
+def within(y, predictions, countries):
+    return np.mean([r2_score(y[countries == c], predictions[countries == c]) for c in np.unique(countries)])
+
+
 def correlations(predictions, target):
     return {
         "pearson": pearsonr(predictions, target).statistic,
@@ -66,10 +83,8 @@ def correlations(predictions, target):
     }
 
 
-def evaluate(name):
-    features = np.load(FEATURES / f"{name}.npz")
-    points = pd.read_csv(POINTS).set_index("id").loc[features["ids"]].reset_index()
-    x = features["x"]
+def evaluate(name, suffix=""):
+    points, x = embeddings(name)
     rwi = (points.split == "eval").to_numpy()
     lits = (points.split == "lits").to_numpy()
     coords = points[["lat", "lon"]].to_numpy()
@@ -78,7 +93,7 @@ def evaluate(name):
     y = points.rwi[rwi].to_numpy()
     predictions = spatial_predictions(x[rwi], y, coords[rwi])
     countries = points.country[rwi].to_numpy()
-    results["rwi_spatial"] = scores(y, predictions) | {
+    results["rwi_spatial"] = scores(y, predictions) | {"within_r2": within(y, predictions, countries)} | {
         c: scores(y[countries == c], predictions[countries == c]) for c in np.unique(countries)
     }
 
@@ -90,9 +105,12 @@ def evaluate(name):
 
     target = points.asset_index[lits].to_numpy()
     transfer = fit(x[rwi], y, coords[rwi]).predict(x[lits])
-    results["lits_transfer"] = correlations(transfer, target)
+    lits_countries = points.country[lits].to_numpy()
+    results["lits_transfer"] = correlations(transfer, target) | {
+        c: correlations(transfer[lits_countries == c], target[lits_countries == c]) for c in np.unique(lits_countries)
+    }
     np.savez(
-        RESULTS / f"{name}_predictions.npz",
+        RESULTS / f"{name}{suffix}_predictions.npz",
         rwi_ids=points.id[rwi].to_numpy(str), rwi=predictions,
         lits_ids=points.id[lits].to_numpy(str), lits=transfer,
     )
@@ -114,9 +132,12 @@ def evaluate(name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("encoders", nargs="+")
+    parser.add_argument("--buffer", type=float, default=BUFFER_KM)
     args = parser.parse_args()
+    buffer_km = args.buffer
+    suffix = "" if args.buffer == BUFFER_KM else f"_buffer{args.buffer:g}"
     RESULTS.mkdir(exist_ok=True)
     for name in args.encoders:
-        results = evaluate(name)
-        (RESULTS / f"{name}.json").write_text(json.dumps(results, indent=2, default=float))
+        results = evaluate(name, suffix)
+        (RESULTS / f"{name}{suffix}.json").write_text(json.dumps(results, indent=2, default=float))
         print(name, json.dumps(results, indent=2, default=float))

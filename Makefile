@@ -1,10 +1,11 @@
 PROJECT ?=
 BASE = vits16_dino
-BASELINES = resnet50_imagenet resnet50_moco resnet50_dino vits16_moco vits16_dino
+BASELINES = resnet18_imagenet resnet18_rgb_moco resnet18_moco resnet50_imagenet resnet50_moco resnet50_dino vits16_moco vits16_dino rcf bands
+VARIANTS = vits16_dino_summer
 CHECKPOINTS = $(basename $(notdir $(wildcard checkpoints/dino_ca*_step*.pt)))
 RUN = uv run python
 
-.PHONY: setup tables tiles baselines pretrain evaluate kyrgyzstan report
+.PHONY: setup tables tiles covariates baselines pretrain evaluate kyrgyzstan report
 
 setup:
 	uv sync
@@ -15,10 +16,15 @@ tables:
 tiles:
 	$(RUN) tiles.py --project $(PROJECT)
 
+covariates:
+	$(RUN) covariates.py viirs population --project $(PROJECT)
+
 baselines:
 	$(RUN) features.py $(BASELINES)
-	$(RUN) probe.py $(BASELINES)
-	$(RUN) stats.py $(BASE) $(filter-out $(BASE),$(BASELINES))
+	$(RUN) probe.py $(BASELINES) viirs population $(VARIANTS)
+	$(RUN) probe.py $(BASE) --buffer 25
+	$(RUN) stats.py $(BASE) $(filter-out $(BASE),$(BASELINES)) viirs population $(VARIANTS) $(BASE)_buffer25
+	$(RUN) stats.py resnet18_rgb_moco resnet18_imagenet resnet18_moco
 
 pretrain:
 	CUDA_VISIBLE_DEVICES=0 $(RUN) pretrain.py --name dino_ca100 --fraction 1.0

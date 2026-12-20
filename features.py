@@ -28,17 +28,22 @@ def device():
 
 
 @torch.no_grad()
-def extract(name, batch_size=64, workers=8):
+def extract(names, batch_size=64, workers=8):
     ids = [i for i in pd.read_csv(POINTS).id if (TILES / f"{i}.npy").exists()]
-    model = encoders.load(name).eval().to(device())
-    vectors = []
+    models = {name: encoders.load(name).eval().to(device()) for name in names}
+    vectors = {name: [] for name in names}
+    valid = []
     for batch in DataLoader(Tiles(ids), batch_size=batch_size, num_workers=workers):
         seasons = batch.shape[1]
-        x = encoders.normalize(batch.flatten(0, 1).to(device()), name)
-        vectors.append(model(x).view(-1, seasons, model.num_features).mean(1).cpu().numpy())
+        valid.append((batch.flatten(2).amax(-1) > 0).numpy())
+        images = batch.flatten(0, 1).to(device())
+        for name, model in models.items():
+            out = model(encoders.normalize(images, name))
+            vectors[name].append(out.view(-1, seasons, out.shape[-1]).float().cpu().numpy())
     FEATURES.mkdir(parents=True, exist_ok=True)
-    np.savez(FEATURES / f"{name}.npz", ids=np.array(ids), x=np.concatenate(vectors))
-    print(f"{name}: {len(ids)} locations")
+    for name in names:
+        np.savez(FEATURES / f"{name}.npz", ids=np.array(ids), x=np.concatenate(vectors[name]), valid=np.concatenate(valid))
+        print(f"{name}: {len(ids)} locations")
 
 
 if __name__ == "__main__":
@@ -47,5 +52,4 @@ if __name__ == "__main__":
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
-    for name in args.encoders:
-        extract(name, args.batch, args.workers)
+    extract(args.encoders, args.batch, args.workers)
